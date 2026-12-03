@@ -3,8 +3,9 @@ import { useState, useEffect, useRef, useCallback } from "react";
 // ================================================================
 // UTILS
 // ================================================================
+// 樹高＝距離×(tan梢の角度 − tan根元の角度)。根元は目より下なので、目の高さ分はこの式に含まれている（別に足さない）
 function calcHeight2(dist, topDeg, botDeg, eyeH) {
-  return +(dist * (Math.tan(topDeg * Math.PI / 180) - Math.tan(botDeg * Math.PI / 180)) + eyeH).toFixed(1);
+  return +(dist * (Math.tan(topDeg * Math.PI / 180) - Math.tan(botDeg * Math.PI / 180))).toFixed(1);
 }
 function calcSpread(dist, leftDeg, rightDeg) {
   return +(dist * (Math.tan(Math.abs(leftDeg) * Math.PI / 180) + Math.tan(Math.abs(rightDeg) * Math.PI / 180))).toFixed(1);
@@ -756,7 +757,7 @@ function HeightApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
     const VFOV = fov?.vFov || 45;
     const topAngle = -(top - 0.5) * VFOV;   // 上タップ → 正の仰角
     const botAngle = -(bot - 0.5) * VFOV;   // 下タップ → 負の俯角
-    const h = +(d * (Math.tan(topAngle * Math.PI/180) - Math.tan(botAngle * Math.PI/180)) + e).toFixed(1);
+    const h = +(d * (Math.tan(topAngle * Math.PI/180) - Math.tan(botAngle * Math.PI/180))).toFixed(1);
     setResult({ height: Math.max(0.1, h), d, e, topPct: top, botPct: bot, topAngle: +topAngle.toFixed(1), botAngle: +botAngle.toFixed(1) });
     setPg(3);
   };
@@ -1708,7 +1709,7 @@ function WizardMeasHeight({ prof, trunkSteps, onMeasured, onSkip }) {
     const VFOV = fov?.vFov || 45;
     const topA = -(top - 0.5) * VFOV;
     const botA = -(bot - 0.5) * VFOV;
-    const h = +(d * (Math.tan(topA*Math.PI/180) - Math.tan(botA*Math.PI/180)) + e).toFixed(1);
+    const h = +(d * (Math.tan(topA*Math.PI/180) - Math.tan(botA*Math.PI/180))).toFixed(1);
     stopCamera();
     onMeasured(Math.max(0.1, h)+"", dist);
   };
