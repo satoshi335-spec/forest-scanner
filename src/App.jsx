@@ -233,40 +233,67 @@ const TREE_TYPES = [
 // ================================================================
 // CAMERA HOOK
 // ================================================================
-// カメラのFOVをiPhoneの焦点距離から自動取得
-// 既存のストリームからFOVを推定（カメラを二重起動しない）
-function estimateFOVFromStream(stream) {
-  try {
-    const track = stream.getVideoTracks()[0];
-    if (!track) return { hFov:60, vFov:45, source:"default" };
-    const settings = track.getSettings();
-    const w = settings.width || 1920, h = settings.height || 1080;
-    const aspect = w / h;
-    // iPhone 広角: 水平約69°、縦約54°
-    const hFov = aspect > 1.5 ? 69 : 60;
-    const vFov = Math.round(hFov / aspect);
-    return { hFov, vFov, source:"estimated" };
-  } catch {
-    return { hFov:60, vFov:45, source:"default" };
-  }
-}
+// ── 視野角（どこまで写っているか）──
+// iPhone標準カメラ（35mm換算 約26mm）は、映像の長い辺の方向に約67°写る。
+// その半分の角度の tan（＝中心から端までの「横に何倍ずれるか」）を基準にする。
+const CAM_TAN_HALF_LONG = 17.3 / 26; // 約0.665
+// 測定画面の枠（幅÷高さ）。HeightTapView / TrunkTapView は縦長 3:4
+const TAP_BOX_ASPECT = 3 / 4;
 
-// FOVをlocalStorageにキャッシュ
-function getCachedFOV() {
-  try {
-    const c = JSON.parse(localStorage.getItem("camera_fov") || "null");
-    if (c && Date.now() - c.ts < 7 * 24 * 3600000) return c;
-  } catch {}
-  return null;
+// 画面の枠に「見えている範囲」の、中心→端の tan を縦横それぞれ返す。
+// 映像は枠いっぱいに拡大（object-fit: cover）されて端が切れるので、その分も考える。
+function viewTanHalf(video, boxAspect = TAP_BOX_ASPECT) {
+  let vw = video?.videoWidth, vh = video?.videoHeight;
+  if (!vw || !vh) { vw = 3; vh = 4; } // 分からないときは縦持ちの 3:4 とみなす
+  const long = Math.max(vw, vh);
+  let tx = CAM_TAN_HALF_LONG * vw / long; // 映像全体の横方向
+  let ty = CAM_TAN_HALF_LONG * vh / long; // 映像全体の縦方向
+  const va = vw / vh;
+  if (va > boxAspect) tx *= boxAspect / va; // 映像の方が横長 → 左右が切れている
+  else ty *= va / boxAspect;                // 映像の方が縦長 → 上下が切れている
+  return { x: tx, y: ty };
 }
-function setCachedFOV(fov) {
-  try { localStorage.setItem("camera_fov", JSON.stringify({ ...fov, ts: Date.now() })); } catch {}
+// 画面上の位置（0〜1）→ 中心からのずれの tan（右・下がプラス）
+function tapTan(ratio, tanHalf) { return (2 * ratio - 1) * tanHalf; }
+function tanToDeg(t) { return +(Math.atan(t) * 180 / Math.PI).toFixed(1); }
+
+// ── スマホの前後の傾き ──
+// 縦持ちでまっすぐ立てた状態を 0°、カメラを上に向けるとプラス、下に向けるとマイナス。
+// タップした瞬間の傾きを記録しておけば、梢と根元を別々の向きで写しても高さが計算できる。
+function usePitch() {
+  const pitchRef = useRef(null);            // 最新の傾き（センサーが無ければ null）
+  const [livePitch, setLivePitch] = useState(null); // 画面表示用（少し間引く）
+  const lastShown = useRef(0);
+  const onOrient = useCallback(e => {
+    if (e.beta == null) return;
+    const p = e.beta - 90;
+    if (p < -90 || p > 90) return;          // 画面が上や下を向きすぎ（横持ちなど）は使わない
+    // 手ぶれで数字が揺れないよう、少しずつ追いかける
+    pitchRef.current = pitchRef.current == null ? p : pitchRef.current * 0.8 + p * 0.2;
+    const now = Date.now();
+    if (now - lastShown.current > 80) { lastShown.current = now; setLivePitch(+pitchRef.current.toFixed(1)); }
+  }, []);
+  const nowPitch = () => pitchRef.current ?? 0;
+  return { livePitch, onOrient, nowPitch };
+}
+// 画面の上下位置（0〜1）と、その時のスマホの傾き → 水平から見上げる角度（度）
+function tapElevation(ratio, pitch, tanHalfY) {
+  return (pitch || 0) + Math.atan(-tapTan(ratio, tanHalfY)) * 180 / Math.PI;
+}
+// 見上げる角度（度）が、今の傾きで画面のどの高さ（0〜1）に見えるか
+function elevationToRatio(elev, pitch, tanHalfY) {
+  const t = Math.tan((elev - (pitch || 0)) * Math.PI / 180);
+  return (1 - t / tanHalfY) / 2;
+}
+// 梢・根元の角度と水平距離 → 樹高（根元は目より下なので、目の高さ分も含まれる）
+function heightFromElev(dist, topElev, botElev) {
+  if (topElev >= 85 || botElev <= -85) return null;
+  return dist * (Math.tan(topElev * Math.PI / 180) - Math.tan(botElev * Math.PI / 180));
 }
 
 function useCameraAndSensor(onOrient) {
   const [sensorOn, setSensorOn] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
-  const [fov, setFov] = useState(getCachedFOV() || { hFov:60, vFov:45, source:"default" });
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   useEffect(() => () => { window.removeEventListener("deviceorientation", onOrient); stopCamera(); }, [onOrient]);
@@ -283,12 +310,6 @@ function useCameraAndSensor(onOrient) {
       streamRef.current = s;
       if (videoRef.current) { videoRef.current.srcObject = s; await videoRef.current.play(); }
       setCameraOn(true);
-      // FOV推定（既存ストリームから・カメラを二重起動しない）
-      if (!getCachedFOV()) {
-        const detected = estimateFOVFromStream(s);
-        setCachedFOV(detected);
-        setFov(detected);
-      }
     } catch { setCameraOn(false); }
   };
   const stopCamera = () => {
@@ -296,8 +317,12 @@ function useCameraAndSensor(onOrient) {
     streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null;
     setCameraOn(false); setSensorOn(false);
   };
-  return { sensorOn, cameraOn, videoRef, startAll, stopCamera, fov };
+  // 測定画面の枠に見えている範囲（カメラを止める前に呼ぶこと）
+  const viewTan = () => viewTanHalf(videoRef.current);
+  return { sensorOn, cameraOn, videoRef, startAll, stopCamera, viewTan };
 }
+// 以前の版が保存した視野角（不正確なことがある）を消す
+try { localStorage.removeItem("camera_fov"); } catch {}
 
 // ================================================================
 // DIST PANEL
@@ -749,18 +774,20 @@ function HeightApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
   const [stride, setStride] = useState(prof.stride||null); const [distMode, setDistMode] = useState(1);
   const [top, setTop] = useState(null); const [bot, setBot] = useState(null);
   const [result, setResult] = useState(null); const [showSave, setShowSave] = useState(false);
-  const dummyOrient = useCallback(() => {}, []);
-  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, fov } = useCameraAndSensor(dummyOrient);
+  const [topPitch, setTopPitch] = useState(0); const [botPitch, setBotPitch] = useState(0);
+  const { livePitch, onOrient, nowPitch } = usePitch();
+  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, viewTan } = useCameraAndSensor(onOrient);
   const canCalc = top!==null&&bot!==null&&!!dist&&!!eyeH;
   const doCalc = () => {
-    if (!canCalc) return; stopCamera();
+    if (!canCalc) return;
+    const v = viewTan(); stopCamera();
     const d = parseFloat(dist), e = parseFloat(eyeH);
-    // タップ方式：Y座標比率から角度を計算（カメラFOV縦 約45°）
-    const VFOV = fov?.vFov || 45;
-    const topAngle = -(top - 0.5) * VFOV;   // 上タップ → 正の仰角
-    const botAngle = -(bot - 0.5) * VFOV;   // 下タップ → 負の俯角
-    const h = +(d * (Math.tan(topAngle * Math.PI/180) - Math.tan(botAngle * Math.PI/180))).toFixed(1);
-    setResult({ height: Math.max(0.1, h), d, e, topPct: top, botPct: bot, topAngle: +topAngle.toFixed(1), botAngle: +botAngle.toFixed(1) });
+    // タップした位置＋その時のスマホの傾き → 見上げる角度
+    const aTop = tapElevation(top, topPitch, v.y), aBot = tapElevation(bot, botPitch, v.y);
+    const hh = heightFromElev(d, aTop, aBot);
+    if (hh === null) { alert("梢の角度が急すぎます。もう少し木から離れて測ってください。"); return; }
+    const h = +hh.toFixed(1);
+    setResult({ height: Math.max(0.1, h), d, e, topPct: top, botPct: bot, topAngle: +aTop.toFixed(1), botAngle: +aBot.toFixed(1) });
     setPg(3);
   };
   const reset = () => { stopCamera(); setPg(0); setDist(""); setWalkCount(""); setTop(null); setBot(null); setResult(null); setShowSave(false); };
@@ -819,7 +846,8 @@ function HeightApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
       {pg===2&&<div>
         <HeightTapView videoRef={videoRef} cameraOn={cameraOn} startAll={startAll} sensorOn={sensorOn}
           top={top} bot={bot}
-          onLockTop={v => setTop(v)} onLockBot={v => setBot(v)}
+          onLockTop={v => { setTop(v); setTopPitch(nowPitch()); }} onLockBot={v => { setBot(v); setBotPitch(nowPitch()); }}
+          topPitch={topPitch} botPitch={botPitch} livePitch={livePitch}
           onRedo={() => { setTop(null); setBot(null); }} />
         <button onClick={doCalc} style={CALC_BTN(canCalc)}>
           📐　樹高を計算する {!canCalc&&(top===null?"（梢をタップ）":bot===null?"（根元をタップ）":"（距離を入力）")}
@@ -842,7 +870,7 @@ function HeightApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
           </div>
         </div>
         <div style={{ ...CARD, padding:"14px 16px" }}>
-          {[["水平距離",`${result.d} m`],["梢の仰角",`+${result.topAngle}°`],["根元の俯角",`${result.botAngle}°`],["角度差",`${(result.topAngle - result.botAngle).toFixed(1)}°`],["目の高さ",`${result.e} m`]].map(([l,v],i,a)=>(
+          {[["水平距離",`${result.d} m`],["梢の仰角",`${result.topAngle>=0?"+":""}${result.topAngle}°`],["根元の俯角",`${result.botAngle}°`],["角度差",`${(result.topAngle - result.botAngle).toFixed(1)}°`],["目の高さ",`${result.e} m`]].map(([l,v],i,a)=>(
             <div key={l} style={{ display:"flex", justifyContent:"space-between", paddingBottom:i<a.length-1?7:0, marginBottom:i<a.length-1?7:0, borderBottom:i<a.length-1?"1px solid rgba(126,203,161,0.1)":"none" }}>
               <span style={{ fontSize:11, color:"#5a9070" }}>{l}</span><span style={{ fontSize:13, color:"#1a3a2a" }}>{v}</span>
             </div>
@@ -878,19 +906,15 @@ function SpreadApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
   const [left, setLeft] = useState(null); const [right, setRight] = useState(null);
   const [result, setResult] = useState(null); const [showSave, setShowSave] = useState(false);
   const dummyOrient = useCallback(() => {}, []);
-  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, fov } = useCameraAndSensor(dummyOrient);
+  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, viewTan } = useCameraAndSensor(dummyOrient);
   const canCalc = left!==null&&right!==null&&!!dist;
   // initialDist があれば距離入力をスキップしてpg=2から開始
   useEffect(() => { if (initialDist) { setDist(initialDist); setPg(2); } }, [initialDist]);
   const doCalc = () => {
-    if (!canCalc) return; stopCamera();
-    // タップ方式：画面上のX座標比率から角度を計算（FOV 60°）
-    const FOV = 60;
-    const leftAngle = (left - 0.5) * FOV;
-    const rightAngle = (right - 0.5) * FOV;
-    const lRad = Math.abs(leftAngle) * Math.PI / 180;
-    const rRad = Math.abs(rightAngle) * Math.PI / 180;
-    const s = +(parseFloat(dist) * (Math.tan(lRad) + Math.tan(rRad))).toFixed(1);
+    if (!canCalc) return;
+    const v = viewTan(); stopCamera();
+    // 左右の位置の差 → 幅（両端が中心の同じ側にあっても正しく計算できる）
+    const s = +(parseFloat(dist) * Math.abs(tapTan(right, v.x) - tapTan(left, v.x))).toFixed(1);
     setResult({ spread:s, radius:+(s/2).toFixed(1), area:+(Math.PI*(s/2)*(s/2)).toFixed(1), d:parseFloat(dist), leftPct:left, rightPct:right });
     setPg(3);
   };
@@ -1000,8 +1024,12 @@ function SpreadApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
 // ================================================================
 // HEIGHT TAP VIEW（樹高：画面タップ方式・縦）
 // ================================================================
-function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLockTop, onLockBot, onRedo }) {
+function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLockTop, onLockBot, onRedo, topPitch = 0, botPitch = 0, livePitch = null }) {
   const containerRef = useRef(null);
+  // 記録した梢・根元が、今のスマホの向きで画面のどこに見えるか（スマホを傾けると線も一緒に動く）
+  const tanY = viewTanHalf(videoRef.current).y;
+  const shown = (r, p) => r === null ? null : elevationToRatio(tapElevation(r, p, tanY), livePitch ?? 0, tanY);
+  const topShown = shown(top, topPitch), botShown = shown(bot, botPitch);
   const draggingRef = useRef(null); // "top" | "bot" | null
 
   const getY = (e) => {
@@ -1016,8 +1044,8 @@ function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLoc
     const clientY = e.touches[0].clientY;
     const yPx = clientY - rect.top;
     const SNAP = 28;
-    const topPx = top !== null ? top * rect.height : null;
-    const botPx = bot !== null ? bot * rect.height : null;
+    const topPx = topShown !== null ? topShown * rect.height : null;
+    const botPx = botShown !== null ? botShown * rect.height : null;
     if (topPx !== null && Math.abs(yPx - topPx) < SNAP) { draggingRef.current = "top"; return; }
     if (botPx !== null && Math.abs(yPx - botPx) < SNAP) { draggingRef.current = "bot"; return; }
     draggingRef.current = null;
@@ -1046,8 +1074,8 @@ function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLoc
     const rect = containerRef.current.getBoundingClientRect();
     const yPx = e.clientY - rect.top;
     const SNAP = 28;
-    const tPx = top !== null ? top * rect.height : null;
-    const bPx = bot !== null ? bot * rect.height : null;
+    const tPx = topShown !== null ? topShown * rect.height : null;
+    const bPx = botShown !== null ? botShown * rect.height : null;
     if (tPx !== null && Math.abs(yPx - tPx) < SNAP) { draggingRef.current = "top"; return; }
     if (bPx !== null && Math.abs(yPx - bPx) < SNAP) { draggingRef.current = "bot"; return; }
     const ratio = Math.max(0, Math.min(1, +((yPx) / rect.height).toFixed(3)));
@@ -1063,8 +1091,10 @@ function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLoc
   const onMouseUp = () => { draggingRef.current = null; };
 
   const H = containerRef.current ? containerRef.current.clientHeight : 0;
-  const topPx = top !== null ? top * H : null;
-  const botPx = bot !== null ? bot * H : null;
+  // 画面の外に出た線は描かない
+  const inView = r => r !== null && r > -0.02 && r < 1.02;
+  const topPx = inView(topShown) ? topShown * H : null;
+  const botPx = inView(botShown) ? botShown * H : null;
   const isDraggingTop = draggingRef.current === "top";
   const isDraggingBot = draggingRef.current === "bot";
 
@@ -1101,13 +1131,19 @@ function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLoc
           {/* 指示テキスト */}
           <div style={{ position:"absolute", bottom:10, left:0, right:0, textAlign:"center", pointerEvents:"none" }}>
             <span style={{ fontSize:15, color:"#fff", background:"rgba(0,0,0,0.65)", padding:"8px 18px", borderRadius:20, fontFamily:"inherit", fontWeight:"bold" }}>
-              {top===null ? "👆 梢（てっぺん）をタップ" : bot===null ? "👆 根元（地面）をタップ" : "↕ ドラッグで微調整できます"}
+              {top===null ? "⬆ スマホを上に向けて 梢（てっぺん）をタップ" : bot===null ? "⬇ スマホを下に向けて 根元をタップ" : "↕ ドラッグで微調整できます"}
             </span>
           </div>
           {/* ロック状態 */}
           <div style={{ position:"absolute", top:10, left:10, display:"flex", flexDirection:"column", gap:4 }}>
             <div style={{ background:top!==null?`${GOLD}cc`:"rgba(0,0,0,0.55)", borderRadius:6, padding:"3px 8px", fontSize:11, color:top!==null?"#000":"#aaa" }}>{top!==null?"✅ 梢ロック済":"① 梢をタップ"}</div>
             <div style={{ background:bot!==null?`${BLUE}cc`:"rgba(0,0,0,0.55)", borderRadius:6, padding:"3px 8px", fontSize:11, color:bot!==null?"#fff":"#aaa" }}>{bot!==null?"✅ 根元ロック済":"② 根元をタップ"}</div>
+          </div>
+          {/* 今のスマホの傾き */}
+          <div style={{ position:"absolute", top:10, right:10, background:"rgba(0,0,0,0.7)", borderRadius:8, padding:"6px 10px", pointerEvents:"none", textAlign:"center" }}>
+            {livePitch === null
+              ? <span style={{ fontSize:12, color:"#fff", fontWeight:"bold" }}>傾きセンサーなし<br/>スマホをまっすぐ立てて</span>
+              : <span style={{ fontSize:16, color:"#fff", fontWeight:"bold" }}>📐 {livePitch >= 0 ? "上" : "下"}に {Math.abs(Math.round(livePitch))}°</span>}
           </div>
         </>}
       </div>
@@ -1260,22 +1296,19 @@ function TrunkApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTreeN
   const [result, setResult] = useState(null); const [showSave, setShowSave] = useState(false);
   const gammaRef = useRef(null);
   const onOrient = useCallback(e => { if (e.gamma==null) return; let v = +e.gamma.toFixed(1); v = Math.max(-89,Math.min(89,v)); gammaRef.current=v; setLiveGamma(v); }, []);
-  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, fov } = useCameraAndSensor(onOrient);
+  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, viewTan } = useCameraAndSensor(onOrient);
   const shown = liveGamma??0; const canCalc = left!==null&&right!==null&&!!dist;
   const doCalc = () => {
-    if (!canCalc) return; stopCamera();
-    // left/right は画面上のX座標比率（0〜1）
-    // カメラの水平視野角 約60度を想定
-    const FOV = 60;
-    const leftAngle = (left - 0.5) * FOV;
-    const rightAngle = (right - 0.5) * FOV;
-    const lRad = Math.abs(leftAngle) * Math.PI / 180;
-    const rRad = Math.abs(rightAngle) * Math.PI / 180;
+    if (!canCalc) return;
+    const v = viewTan(); stopCamera();
+    // left/right は画面上のX座標比率（0〜1）。位置の差 → 幹の直径
+    const tL = tapTan(left, v.x), tR = tapTan(right, v.x);
+    const leftAngle = tanToDeg(tL), rightAngle = tanToDeg(tR);
     const d = parseFloat(dist);
-    const diamM = +(d * (Math.tan(lRad) + Math.tan(rRad))).toFixed(3);
+    const diamM = +(d * Math.abs(tR - tL)).toFixed(3);
     const diamCm = +(diamM * 100).toFixed(1);
     const circCm = +(diamCm * Math.PI).toFixed(1);
-    setResult({ diam: diamCm, circ: circCm, d, leftPct: left, rightPct: right, leftAngle: +leftAngle.toFixed(1), rightAngle: +rightAngle.toFixed(1) });
+    setResult({ diam: diamCm, circ: circCm, d, leftPct: left, rightPct: right, leftAngle, rightAngle });
     setPg(3);
   };
   const reset = () => { stopCamera(); setPg(0); setDist(""); setWalkCount(""); setLiveGamma(null); setLeft(null); setRight(null); setResult(null); setShowSave(false); };
@@ -1687,8 +1720,9 @@ function WizardMeasHeight({ prof, trunkSteps, onMeasured, onSkip }) {
   const [stride, setStride] = useState(prof.stride||null);
   const [eyeH, setEyeH] = useState(prof.eyeH||"1.5");
   const [showCam, setShowCam] = useState(false);
-  const dummyOrient = useCallback(() => {}, []);
-  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, fov } = useCameraAndSensor(dummyOrient);
+  const [topPitch, setTopPitch] = useState(0); const [botPitch, setBotPitch] = useState(0);
+  const { livePitch, onOrient, nowPitch } = usePitch();
+  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, viewTan } = useCameraAndSensor(onOrient);
   const canCalc = top!==null&&bot!==null&&!!dist&&!!eyeH;
 
   // 歩幅を取得
@@ -1707,11 +1741,11 @@ function WizardMeasHeight({ prof, trunkSteps, onMeasured, onSkip }) {
 
   const doCalc = () => {
     if (!canCalc) return;
-    const d = parseFloat(dist), e = parseFloat(eyeH);
-    const VFOV = fov?.vFov || 45;
-    const topA = -(top - 0.5) * VFOV;
-    const botA = -(bot - 0.5) * VFOV;
-    const h = +(d * (Math.tan(topA*Math.PI/180) - Math.tan(botA*Math.PI/180))).toFixed(1);
+    const d = parseFloat(dist);
+    const v = viewTan();
+    const hh = heightFromElev(d, tapElevation(top, topPitch, v.y), tapElevation(bot, botPitch, v.y));
+    if (hh === null) { alert("梢の角度が急すぎます。もう少し木から離れて測ってください。"); return; }
+    const h = +hh.toFixed(1);
     stopCamera();
     onMeasured(Math.max(0.1, h)+"", dist);
   };
@@ -1783,7 +1817,9 @@ function WizardMeasHeight({ prof, trunkSteps, onMeasured, onSkip }) {
   return (
     <>
       <HeightTapView videoRef={videoRef} cameraOn={cameraOn} startAll={startAll} sensorOn={sensorOn}
-        top={top} bot={bot} onLockTop={setTop} onLockBot={setBot} onRedo={() => { setTop(null); setBot(null); }} />
+        top={top} bot={bot} onLockTop={v => { setTop(v); setTopPitch(nowPitch()); }} onLockBot={v => { setBot(v); setBotPitch(nowPitch()); }}
+        topPitch={topPitch} botPitch={botPitch} livePitch={livePitch}
+        onRedo={() => { setTop(null); setBot(null); }} />
       <button onClick={doCalc} style={CALC_BTN(canCalc)}>
         📐　樹高を計算して次へ {!canCalc&&(top===null?"（梢をタップ）":bot===null?"（根元をタップ）":"")}
       </button>
@@ -1804,15 +1840,13 @@ function WizardMeasSpread({ prof, initialDist, onMeasured, onSkip }) {
   const [distMode, setDistMode] = useState(1);
   const [showCam, setShowCam] = useState(!!initialDist);
   const dummyOrient = useCallback(() => {}, []);
-  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, fov } = useCameraAndSensor(dummyOrient);
+  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, viewTan } = useCameraAndSensor(dummyOrient);
   const canCalc = left!==null&&right!==null&&!!dist;
 
   const doCalc = () => {
     if (!canCalc) return;
-    const FOV = fov?.hFov || 60;
-    const lA = (left - 0.5) * FOV;
-    const rA = (right - 0.5) * FOV;
-    const s = +(parseFloat(dist) * (Math.tan(Math.abs(lA)*Math.PI/180) + Math.tan(Math.abs(rA)*Math.PI/180))).toFixed(1);
+    const v = viewTan();
+    const s = +(parseFloat(dist) * Math.abs(tapTan(right, v.x) - tapTan(left, v.x))).toFixed(1);
     stopCamera();
     onMeasured(s+"");
   };
@@ -1855,15 +1889,13 @@ function WizardMeasTrunk({ prof, onMeasured, onSkip }) {
   const [distMode, setDistMode] = useState(1);
   const [showCam, setShowCam] = useState(false);
   const dummyOrient = useCallback(() => {}, []);
-  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, fov } = useCameraAndSensor(dummyOrient);
+  const { sensorOn, cameraOn, videoRef, startAll, stopCamera, viewTan } = useCameraAndSensor(dummyOrient);
   const canCalc = left!==null&&right!==null&&!!dist;
 
   const doCalc = () => {
     if (!canCalc) return;
-    const FOV = fov?.hFov || 60;
-    const lA = (left - 0.5) * FOV;
-    const rA = (right - 0.5) * FOV;
-    const diamM = +(parseFloat(dist) * (Math.tan(Math.abs(lA)*Math.PI/180) + Math.tan(Math.abs(rA)*Math.PI/180))).toFixed(3);
+    const v = viewTan();
+    const diamM = +(parseFloat(dist) * Math.abs(tapTan(right, v.x) - tapTan(left, v.x))).toFixed(3);
     const circ = +(diamM * 100 * Math.PI).toFixed(1);
     stopCamera();
     // 歩数モードの場合は walkCount を渡す（距離積算に使う）
