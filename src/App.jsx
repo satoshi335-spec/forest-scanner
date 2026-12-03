@@ -3626,6 +3626,49 @@ out body 50;`;
 // ================================================================
 // MAIN APP
 // ================================================================
+// ================================================================
+// アプリの更新ボタン（ホーム画面）
+// ================================================================
+const BUILD_TIME = typeof __BUILD_TIME__ !== "undefined" ? __BUILD_TIME__ : "開発版";
+function UpdateButton() {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const run = async () => {
+    if (!navigator.onLine) { setMsg("📶 インターネットにつながっていないため、今は更新できません。"); return; }
+    setBusy(true); setMsg("最新版を確認しています…");
+    try {
+      // 公開中の最新版を確認（保存済みのものではなく、毎回サーバーに聞く）
+      const res = await fetch("/version.json?t=" + Date.now(), { cache: "no-store" });
+      const latest = res.ok ? (await res.json()).build : null;
+      if (latest && latest === BUILD_TIME) { setMsg("✅ 最新版です。"); setBusy(false); return; }
+      setMsg("新しい版に切り替えています…");
+      const reg = navigator.serviceWorker ? await navigator.serviceWorker.getRegistration() : null;
+      if (reg) {
+        await reg.update();
+        const nw = reg.installing || reg.waiting;
+        if (nw) await new Promise(done => {
+          const check = () => { if (nw.state === "activated" || nw.state === "redundant") done(); };
+          nw.addEventListener("statechange", check); check();
+          setTimeout(done, 15000);
+        });
+      }
+      location.reload();
+    } catch {
+      setMsg("更新を確認できませんでした。少し時間をおいて、もう一度お試しください。");
+      setBusy(false);
+    }
+  };
+  return (
+    <div style={{ marginTop: 8, textAlign: "center" }}>
+      <button onClick={run} disabled={busy} style={{ ...GHO, cursor: busy ? "wait" : "pointer" }}>
+        {busy ? "⏳　確認しています…" : "🔄　アプリを更新する"}
+      </button>
+      {msg && <p style={{ fontSize: 15, color: "#1a3a2a", fontWeight: "bold", margin: "0 0 8px", lineHeight: 1.6 }}>{msg}</p>}
+      <p style={{ fontSize: 13, color: "#2d6a4f", margin: 0 }}>今の版：{BUILD_TIME}</p>
+    </div>
+  );
+}
+
 export default function App() {
   const [mode, setMode] = useState(null);
   const [trees, setTrees] = useState([]);
@@ -3739,6 +3782,7 @@ export default function App() {
           {menuBtn("📏","木の大きさを測る","樹高・枝張り・幹周りを測定する",null,()=>setMode("measure"))}
           {menuBtn("🍄","Myきのこ図鑑","見つけたきのこを記録・コレクション",mushrooms.length>0?`${mushrooms.length}種`:null,()=>setMode("kinoko"))}
           {menuBtn("📖","使い方・利用規約","測定方法・データ管理・免責事項",null,()=>setMode("help"))}
+          <UpdateButton />
           </>}
         </div>}
 

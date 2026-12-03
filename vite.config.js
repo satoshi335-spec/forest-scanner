@@ -5,9 +5,22 @@ import { VitePWA } from 'vite-plugin-pwa'
 // 地図の部品（Leaflet）。オフラインでも地図画面が開けるよう、最初からスマホに保存しておく
 const LEAFLET = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/'
 
+// この版を作った日時（日本時間）。ホーム画面の表示と「更新」ボタンの比較に使う
+const BUILD_TIME = new Date().toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+// 公開中の最新版を知らせる小さなファイル（version.json）を作る
+const versionFile = {
+  name: 'version-file',
+  generateBundle() {
+    this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD_TIME }) })
+  },
+}
+
 export default defineConfig({
+  define: { __BUILD_TIME__: JSON.stringify(BUILD_TIME) },
   plugins: [
     react(),
+    versionFile,
     VitePWA({
       // manifest.json は public/ にある既存のものを使う
       manifest: false,
@@ -16,6 +29,8 @@ export default defineConfig({
       workbox: {
         // アプリ本体・アイコン・manifest をスマホに保存
         globPatterns: ['**/*.{js,css,html,png,json,svg,ico}'],
+        // version.json は毎回サーバーに聞きに行く（スマホに保存しない）
+        globIgnores: ['**/version.json'],
         additionalManifestEntries: [
           { url: LEAFLET + 'leaflet.min.js', revision: '1.9.4' },
           { url: LEAFLET + 'leaflet.min.css', revision: '1.9.4' },
