@@ -136,6 +136,8 @@ const LBL = { fontSize: 14, color: "#1a4a2a", marginBottom: 6, display: "block",
 const PRI = { width: "100%", padding: "16px", background: "linear-gradient(135deg,#1a5c3f,#2d7a55)", border: "none", borderRadius: 12, color: "#ffffff", fontSize: 17, cursor: "pointer", marginBottom: 10, fontFamily: "inherit", letterSpacing: 1, boxShadow: "0 4px 14px rgba(45,106,79,0.4)", fontWeight: "bold" };
 const GHO = { width: "100%", padding: "13px", background: "rgba(255,255,255,0.97)", border: "2px solid rgba(45,106,79,0.4)", borderRadius: 12, color: "#1a4a2a", fontSize: 15, cursor: "pointer", marginBottom: 10, fontFamily: "inherit", fontWeight: "bold" };
 const TAB = (on) => ({ flex: 1, padding: "11px 6px", borderRadius: 8, cursor: "pointer", fontSize: 14, background: on ? "#1a5c3f" : "rgba(255,255,255,0.97)", border: `2px solid ${on ? "#1a5c3f" : "rgba(45,106,79,0.3)"}`, color: on ? "#ffffff" : "#1a4a2a", fontFamily: "inherit", fontWeight: "bold" });
+// 計算ボタン：押せるときは通常の緑ボタン、押せないときは薄い灰緑（黄色の文字は使わない）
+const CALC_BTN = (on) => on ? PRI : { ...PRI, background: "#e3ece6", color: "#4a6a56", boxShadow: "none", border: "2px solid rgba(45,106,79,0.25)", cursor: "not-allowed" };
 const SML = (c) => ({ fontSize: 11, color: c, background: "rgba(255,255,255,0.9)", border: `1.5px solid ${c}`, borderRadius: 6, padding: "4px 10px", cursor: "pointer", fontFamily: "inherit", marginTop: 6 });
 
 // 樹種別年間成長量（幹周りcm/年）
@@ -727,7 +729,7 @@ function PdfModal({ trees, onClose }) {
             </button>
           ))}
         </div>
-        <button style={{ ...PRI, background: targets.length > 0 ? "#2a4a1a" : "#1a2a1a", borderColor: targets.length > 0 ? GOLD : "#4a7c5a", color: targets.length > 0 ? GOLD : "#4a7c5a", cursor: targets.length > 0 ? "pointer" : "not-allowed" }}
+        <button style={CALC_BTN(targets.length > 0)}
           onClick={async () => { if (targets.length > 0) { onClose(); await printPDF(targets); } }}>
           📄　{targets.length}本のレポートを出力する
         </button>
@@ -778,7 +780,7 @@ function HeightApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
             {/* 梢タップ */}
             <circle cx="170" cy="18" r="9" fill={GOLD} opacity="0.9"/>
             <text x="170" y="22" fill="#fff" fontSize="9" textAnchor="middle">👆</text>
-            <text x="192" y="16" fill={GOLD} fontSize="9">梢</text>
+            <text x="192" y="16" fill={"#1a5c3f"} fontSize="9">梢</text>
             {/* 根元タップ */}
             <circle cx="170" cy="130" r="9" fill={BLUE} opacity="0.9"/>
             <text x="170" y="134" fill="#fff" fontSize="9" textAnchor="middle">👆</text>
@@ -819,7 +821,7 @@ function HeightApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
           top={top} bot={bot}
           onLockTop={v => setTop(v)} onLockBot={v => setBot(v)}
           onRedo={() => { setTop(null); setBot(null); }} />
-        <button onClick={doCalc} style={{ ...PRI, background:canCalc?"#2a4a1a":"#1a2a1a", borderColor:canCalc?GOLD:"#4a7c5a", color:canCalc?GOLD:"#4a7c5a", cursor:canCalc?"pointer":"not-allowed" }}>
+        <button onClick={doCalc} style={CALC_BTN(canCalc)}>
           📐　樹高を計算する {!canCalc&&(top===null?"（梢をタップ）":bot===null?"（根元をタップ）":"（距離を入力）")}
         </button>
         <button style={GHO} onClick={() => { setPg(1); stopCamera(); }}>← 距離の入力に戻る</button>
@@ -913,7 +915,7 @@ function SpreadApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
             {/* 枝右端タップ */}
             <circle cx="222" cy="62" r="9" fill={GOLD} opacity="0.9"/>
             <text x="222" y="66" fill="#fff" fontSize="9" textAnchor="middle">👆</text>
-            <text x="208" y="50" fill={GOLD} fontSize="9">右端</text>
+            <text x="208" y="50" fill={"#1a5c3f"} fontSize="9">右端</text>
             {/* 枝張りライン */}
             <line x1="78" y1="100" x2="222" y2="100" stroke="#a8d5b5" strokeWidth="1.5" strokeDasharray="3,2"/>
             <text x="150" y="115" fill="#a8d5b5" fontSize="9" textAnchor="middle">枝張り</text>
@@ -951,7 +953,7 @@ function SpreadApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
           onLockLeft={v => setLeft(v)} onLockRight={v => setRight(v)}
           onRedo={() => { setLeft(null); setRight(null); }}
           labelLeft="枝の左端" labelRight="枝の右端" />
-        <button onClick={doCalc} style={{ ...PRI, background:canCalc?"#2a4a1a":"#1a2a1a", borderColor:canCalc?GOLD:"#4a7c5a", color:canCalc?GOLD:"#4a7c5a", cursor:canCalc?"pointer":"not-allowed" }}>
+        <button onClick={doCalc} style={CALC_BTN(canCalc)}>
           🌿　枝張りを計算する {!canCalc&&(left===null?"（左端をタップ）":right===null?"（右端をタップ）":"（距離を入力）")}
         </button>
         <button style={GHO} onClick={() => { setPg(1); stopCamera(); }}>← 距離の入力に戻る</button>
@@ -1308,7 +1310,7 @@ function TrunkApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTreeN
             <text x="140" y="20" fill="#a8d5b5" fontSize="9" textAnchor="middle">直径</text>
             {/* ラベル */}
             <text x="108" y="70" fill={BLUE} fontSize="9" textAnchor="middle">左端</text>
-            <text x="172" y="70" fill={GOLD} fontSize="9" textAnchor="middle">右端</text>
+            <text x="172" y="70" fill={"#1a5c3f"} fontSize="9" textAnchor="middle">右端</text>
           </svg>
           <p style={{ fontSize:15, color:"#1a3a2a", textAlign:"center", margin:"10px 0 0", lineHeight:2, fontWeight:"bold" }}>
             カメラ画面の幹左端 → 右端を順にタップ<br/>
@@ -1337,7 +1339,7 @@ function TrunkApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTreeN
           left={left} right={right}
           onLockLeft={v => setLeft(v)} onLockRight={v => setRight(v)}
           onRedo={() => { setLeft(null); setRight(null); }} />
-        <button onClick={doCalc} style={{ ...PRI, background:canCalc?"#2a4a1a":"#1a2a1a", borderColor:canCalc?GOLD:"#4a7c5a", color:canCalc?GOLD:"#4a7c5a", cursor:canCalc?"pointer":"not-allowed" }}>
+        <button onClick={doCalc} style={CALC_BTN(canCalc)}>
           🌲　幹周りを計算する {!canCalc&&(left===null?"（左端をタップ）":right===null?"（右端をタップ）":"（距離を入力）")}
         </button>
         <button style={GHO} onClick={() => { setPg(1); stopCamera(); }}>← 距離の入力に戻る</button>
@@ -1363,7 +1365,7 @@ function TrunkApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTreeN
             </div>
             <div style={{ background:"rgba(45,106,79,0.1)", border:"1px solid rgba(45,106,79,0.25)", borderRadius:12, padding:"10px 16px" }}>
               <p style={{ fontSize:11, color:"#5a8c6a", margin:"0 0 2px" }}>太さの目安</p>
-              <p style={{ fontSize:20, fontWeight:"bold", color:result.circ>=300?GOLD:GRN, margin:0 }}>
+              <p style={{ fontSize:20, fontWeight:"bold", color:result.circ>=300?"#1a5c3f":GRN, margin:0 }}>
                 {result.circ>=500?"巨木":result.circ>=300?"大木":result.circ>=150?"成木":"若木"}
               </p>
             </div>
@@ -1653,7 +1655,7 @@ function RegisterWizard({ prof, trees, onComplete, onBack }) {
       <div style={CARD}>
         <p style={{ fontSize:13, color:"#2d6a4f", marginBottom:10 }}>測定値</p>
         <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
-          {[["樹高", height, "m", GRN], ["枝張り", spread, "m", GOLD], ["幹周り", trunk, "cm", BLUE], ["推定樹齢", age, "年", "#a8d5b5"]].map(([l,v,u,c]) => (
+          {[["樹高", height, "m", GRN], ["枝張り", spread, "m", "#1a5c3f"], ["幹周り", trunk, "cm", BLUE], ["推定樹齢", age, "年", "#a8d5b5"]].map(([l,v,u,c]) => (
             <div key={l} style={{ flex:1, minWidth:68, background:"rgba(255,255,255,0.7)", borderRadius:10, padding:"8px 10px", textAlign:"center", border:"1px solid rgba(45,106,79,0.15)" }}>
               <p style={{ fontSize:10, color:"#5a8c6a", margin:"0 0 2px" }}>{l}</p>
               <p style={{ fontSize:20, fontWeight:"bold", color: v ? c : "#ccc", margin:0 }}>{v || "―"}</p>
@@ -1782,7 +1784,7 @@ function WizardMeasHeight({ prof, trunkSteps, onMeasured, onSkip }) {
     <>
       <HeightTapView videoRef={videoRef} cameraOn={cameraOn} startAll={startAll} sensorOn={sensorOn}
         top={top} bot={bot} onLockTop={setTop} onLockBot={setBot} onRedo={() => { setTop(null); setBot(null); }} />
-      <button onClick={doCalc} style={{ ...PRI, background:canCalc?"#1a5c3f":"#1a2a1a", cursor:canCalc?"pointer":"not-allowed" }}>
+      <button onClick={doCalc} style={CALC_BTN(canCalc)}>
         📐　樹高を計算して次へ {!canCalc&&(top===null?"（梢をタップ）":bot===null?"（根元をタップ）":"")}
       </button>
       <button style={GHO} onClick={() => { stopCamera(); setShowCam(false); }}>← 距離入力に戻る</button>
@@ -1832,7 +1834,7 @@ function WizardMeasSpread({ prof, initialDist, onMeasured, onSkip }) {
         left={left} right={right} onLockLeft={setLeft} onLockRight={setRight}
         onRedo={() => { setLeft(null); setRight(null); }}
         labelLeft="枝の左端" labelRight="枝の右端" />
-      <button onClick={doCalc} style={{ ...PRI, background:canCalc?"#2a4a1a":"#1a2a1a", borderColor:canCalc?GOLD:"#4a7c5a", color:canCalc?GOLD:"#4a7c5a", cursor:canCalc?"pointer":"not-allowed" }}>
+      <button onClick={doCalc} style={CALC_BTN(canCalc)}>
         🌿　枝張りを計算して次へ {!canCalc&&"（左右をタップ）"}
       </button>
       <button style={GHO} onClick={() => { stopCamera(); setShowCam(false); }}>← 距離入力に戻る</button>
@@ -1885,7 +1887,7 @@ function WizardMeasTrunk({ prof, onMeasured, onSkip }) {
         left={left} right={right} onLockLeft={setLeft} onLockRight={setRight}
         onRedo={() => { setLeft(null); setRight(null); }}
         labelLeft="幹の左端" labelRight="幹の右端" />
-      <button onClick={doCalc} style={{ ...PRI, background:canCalc?"#2a4a1a":"#1a2a1a", borderColor:canCalc?GOLD:"#4a7c5a", color:canCalc?GOLD:"#4a7c5a", cursor:canCalc?"pointer":"not-allowed" }}>
+      <button onClick={doCalc} style={CALC_BTN(canCalc)}>
         🌲　幹周りを計算して次へ {!canCalc&&"（左右をタップ）"}
       </button>
       <button style={GHO} onClick={() => { stopCamera(); setShowCam(false); }}>← 距離入力に戻る</button>
@@ -1975,7 +1977,7 @@ function CarteApp({ trees, mushrooms, onUpdate, onBack, onMeasureHeight, onMeasu
         {/* サムネグリッド統計 */}
         {trees.length>0&&<>
           <div style={{ display:"flex", gap:8, marginBottom:14 }}>
-            {[["登録",`${trees.length}本`,GRN],["測定済",`${trees.filter(t=>t.measurements?.height).length}本`,GOLD],["写真",`${trees.filter(t=>t.photo).length}本`,BLUE]].map(([l,v,c])=>(
+            {[["登録",`${trees.length}本`,GRN],["測定済",`${trees.filter(t=>t.measurements?.height).length}本`,"#1a5c3f"],["写真",`${trees.filter(t=>t.photo).length}本`,BLUE]].map(([l,v,c])=>(
               <div key={l} style={{ flex:1, background:"rgba(255,255,255,0.9)", border:"1px solid rgba(45,106,79,0.18)", borderRadius:10, padding:"8px", textAlign:"center" }}>
                 <p style={{ fontSize:10, color:"#5a8c6a", margin:"0 0 2px" }}>{l}</p>
                 <p style={{ fontSize:18, fontWeight:"bold", color:c, margin:0 }}>{v}</p>
@@ -2271,7 +2273,7 @@ function CarteApp({ trees, mushrooms, onUpdate, onBack, onMeasureHeight, onMeasu
             <h2 style={{ fontSize:17, color:"#2d6a4f", margin:0 }}>{cur.name}</h2>
           </div>
           <div style={{ display:"flex", gap:8 }}>
-            <button onClick={async ()=>{ await printPDF([cur]); }} style={{ fontSize:12, color:GRN, background:"rgba(45,106,79,0.08)", border:`1px solid rgba(255,209,102,0.3)`, borderRadius:8, padding:"6px 10px", cursor:"pointer", fontFamily:"inherit" }}>📄</button>
+            <button onClick={async ()=>{ await printPDF([cur]); }} style={{ fontSize:12, color:GRN, background:"rgba(45,106,79,0.08)", border:`1px solid rgba(45,106,79,0.3)`, borderRadius:8, padding:"6px 10px", cursor:"pointer", fontFamily:"inherit" }}>📄</button>
             <button onClick={()=>openEdit(cur)} style={{ fontSize:12, color:"#2d6a4f", background:"rgba(45,106,79,0.08)", border:"1px solid rgba(45,106,79,0.25)", borderRadius:8, padding:"6px 12px", cursor:"pointer", fontFamily:"inherit" }}>✏️ 編集</button>
             <button onClick={()=>doDelete(cur.id)} style={{ fontSize:12, color:"#ff8080", background:"rgba(220,50,50,0.1)", border:"1px solid rgba(220,50,50,0.4)", borderRadius:8, padding:"6px 10px", cursor:"pointer", fontFamily:"inherit" }}>🗑️</button>
           </div>
@@ -2316,7 +2318,7 @@ function CarteApp({ trees, mushrooms, onUpdate, onBack, onMeasureHeight, onMeasu
           <p style={{ fontSize:12, color:"#5a8c6a", margin:"0 0 14px", letterSpacing:2 }}>測定値</p>
           {/* 樹高・枝張り・幹周り：横3列 */}
           <div style={{ display:"flex", gap:8, marginBottom:12 }}>
-            {[["樹高",cur.measurements?.height,"m",GRN,"📐"],["枝張り",cur.measurements?.spread,"m",GOLD,"🌿"],["幹周り",cur.measurements?.trunk,"cm",BLUE,"🌲"]].map(([l,v,u,c,e])=>(
+            {[["樹高",cur.measurements?.height,"m",GRN,"📐"],["枝張り",cur.measurements?.spread,"m","#1a5c3f","🌿"],["幹周り",cur.measurements?.trunk,"cm",BLUE,"🌲"]].map(([l,v,u,c,e])=>(
               <div key={l} style={{ flex:1, background:"rgba(255,255,255,0.85)", borderRadius:12, padding:"12px 8px", textAlign:"center", border:`1.5px solid ${v ? c+"55" : "rgba(200,200,200,0.3)"}` }}>
                 <p style={{ fontSize:11, color:"#5a8c6a", margin:"0 0 4px" }}>{e} {l}</p>
                 <p style={{ fontSize:v ? 28 : 20, fontWeight:"bold", color: v ? c : "#ccc", margin:0, lineHeight:1.1, letterSpacing:-1 }}>{v || "―"}</p>
