@@ -3306,6 +3306,13 @@ function MapApp({ trees, onSelectTree, onBack }) {
   const mapInstanceRef = useRef(null);
   const [mapReady, setMapReady] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  // ネットにつながっているか（つながっていないと地図の背景が一部出ない）
+  const [online, setOnline] = useState(typeof navigator === "undefined" ? true : navigator.onLine);
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false);
+    window.addEventListener("online", on); window.addEventListener("offline", off);
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
+  }, []);
   const [nearbyTrees, setNearbyTrees] = useState([]);
   const [nearbyLoading, setNearbyLoading] = useState(false);
   const [nearbyError, setNearbyError] = useState(null);
@@ -3504,6 +3511,13 @@ out body 50;`;
           <p style={{ fontSize:11, color:"#5a9070", margin:0 }}>OpenStreetMapに登録されている巨木を検索します</p>
         )}
       </div>
+
+      {!online && (
+        <div style={{ ...CARD, background:"#e8f5e9", border:"2px solid #2d6a4f" }}>
+          <p style={{ fontSize:15, color:"#1a3a2a", margin:0, lineHeight:1.7, fontWeight:"bold" }}>📶 いまはインターネットにつながっていません</p>
+          <p style={{ fontSize:14, color:"#1a4a2a", margin:"4px 0 0", lineHeight:1.7 }}>木の印は表示されます。地図の背景は、前にネットがある時に見た場所だけ表示されます。</p>
+        </div>
+      )}
 
       {loadError && (
         <div style={{ ...CARD, textAlign:"center", padding:"24px" }}>
