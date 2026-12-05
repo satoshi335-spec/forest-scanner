@@ -291,6 +291,51 @@ function heightFromElev(dist, topElev, botElev) {
   return dist * (Math.tan(topElev * Math.PI / 180) - Math.tan(botElev * Math.PI / 180));
 }
 
+// ── スタッフ（長さの分かっている棒）を基準にした樹高 ──
+// 木の根元にスタッフを立て、根元・スタッフの目盛り・梢の3か所の角度を測る。
+// スタッフの長さから木までの距離が逆算できるので、歩数や距離の入力が要らない。
+function staffHeight(staffLen, aBot, aStaff, aTop) {
+  const r = x => Math.tan(x * Math.PI / 180);
+  const tb = r(aBot), ts = r(aStaff), tt = r(aTop);
+  if (!(staffLen > 0) || ts - tb < 0.0005 || aTop >= 85) return null;
+  const d = staffLen / (ts - tb);
+  return { h: d * (tt - tb), d };
+}
+// 樹高の測り方の切り替え（距離で測る／スタッフで測る）
+function HeightModeSwitch({ useStaff, setUseStaff }) {
+  const pick = v => { setUseStaff(v); saveProfile({ ...loadProfile(), heightMode: v ? "staff" : "dist" }); };
+  return (
+    <div style={CARD}>
+      <p style={{ fontSize:15, color:"#1a4a2a", margin:"0 0 10px", fontWeight:"bold" }}>測り方を選ぶ</p>
+      <div style={{ display:"flex", gap:8 }}>
+        <button style={TAB(!useStaff)} onClick={() => pick(false)}>👣 距離で測る</button>
+        <button style={TAB(useStaff)} onClick={() => pick(true)}>📏 スタッフで測る</button>
+      </div>
+      <p style={{ fontSize:13, color:"#2d6a4f", margin:"10px 0 0", lineHeight:1.7 }}>
+        {useStaff ? "木の根元に長さの分かる棒（スタッフ）を立てて測ります。距離の入力は要らず、正確に測れます。" : "木までの距離（歩数など）を入れて測ります。"}
+      </p>
+    </div>
+  );
+}
+function StaffPanel({ staffLen, setStaffLen }) {
+  return (
+    <div style={CARD}>
+      <span style={LBL}>スタッフの長さ（m）：</span>
+      <div style={{ display:"flex", gap:8, alignItems:"center", marginBottom:10 }}>
+        <input style={INP} type="number" inputMode="decimal" value={staffLen} onChange={e => { setStaffLen(e.target.value); saveProfile({ ...loadProfile(), staffLen: e.target.value }); }} placeholder="例: 5" />
+        <span style={{ color:"#2d6a4f", minWidth:24 }}>m</span>
+      </div>
+      <div style={{ background:"rgba(45,106,79,0.08)", borderRadius:10, padding:"10px 12px", fontSize:14, color:"#1a3a2a", lineHeight:1.8 }}>
+        <strong>手順</strong><br/>
+        ① 木の根元に、スタッフをまっすぐ立てる<br/>
+        ② 木全体が見える所まで離れる（距離は測らなくてよい）<br/>
+        ③ カメラで <strong>スタッフの根元 → スタッフの{staffLen || "○"}mの位置 → 梢</strong> の順にタップ<br/>
+        <span style={{ fontSize:13, color:"#2d6a4f" }}>スタッフの根元とてっぺんが両方見える距離だと正確です。梢はスマホを上に向けてタップできます。</span>
+      </div>
+    </div>
+  );
+}
+
 function useCameraAndSensor(onOrient) {
   const [sensorOn, setSensorOn] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
@@ -775,12 +820,23 @@ function HeightApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
   const [top, setTop] = useState(null); const [bot, setBot] = useState(null);
   const [result, setResult] = useState(null); const [showSave, setShowSave] = useState(false);
   const [topPitch, setTopPitch] = useState(0); const [botPitch, setBotPitch] = useState(0);
+  const [useStaff, setUseStaff] = useState(prof.heightMode === "staff");
+  const [staffLen, setStaffLen] = useState(prof.staffLen || "5");
+  const [staff, setStaff] = useState(null); const [staffPitch, setStaffPitch] = useState(0);
   const { livePitch, onOrient, nowPitch } = usePitch();
   const { sensorOn, cameraOn, videoRef, startAll, stopCamera, viewTan } = useCameraAndSensor(onOrient);
-  const canCalc = top!==null&&bot!==null&&!!dist&&!!eyeH;
+  const canCalc = top!==null&&bot!==null&&(useStaff ? staff!==null&&parseFloat(staffLen)>0 : !!dist&&!!eyeH);
   const doCalc = () => {
     if (!canCalc) return;
     const v = viewTan(); stopCamera();
+    if (useStaff) {
+      const L = parseFloat(staffLen);
+      const aTop = tapElevation(top, topPitch, v.y), aBot = tapElevation(bot, botPitch, v.y), aSt = tapElevation(staff, staffPitch, v.y);
+      const r = staffHeight(L, aBot, aSt, aTop);
+      if (!r) { alert("スタッフの位置がうまく読み取れませんでした。\n根元 → スタッフの目盛り → 梢 の順に、もう一度タップしてください。"); return; }
+      setResult({ height: Math.max(0.1, +r.h.toFixed(1)), d: +r.d.toFixed(1), staffLen: L, topAngle: +aTop.toFixed(1), botAngle: +aBot.toFixed(1) });
+      setPg(3); return;
+    }
     const d = parseFloat(dist), e = parseFloat(eyeH);
     // タップした位置＋その時のスマホの傾き → 見上げる角度
     const aTop = tapElevation(top, topPitch, v.y), aBot = tapElevation(bot, botPitch, v.y);
@@ -790,7 +846,7 @@ function HeightApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
     setResult({ height: Math.max(0.1, h), d, e, topPct: top, botPct: bot, topAngle: +aTop.toFixed(1), botAngle: +aBot.toFixed(1) });
     setPg(3);
   };
-  const reset = () => { stopCamera(); setPg(0); setDist(""); setWalkCount(""); setTop(null); setBot(null); setResult(null); setShowSave(false); };
+  const reset = () => { stopCamera(); setPg(0); setDist(""); setWalkCount(""); setTop(null); setBot(null); setStaff(null); setResult(null); setShowSave(false); };
 
   return (
     <div>
@@ -839,8 +895,11 @@ function HeightApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
         <button style={GHO} onClick={onBack}>← メニューに戻る</button>
       </div>}
       {pg===1&&<div>
-        <DistPanel bodyH={bodyH} setBodyH={setBodyH} eyeH={eyeH} setEyeH={setEyeH} dist={dist} setDist={setDist} distMode={distMode} setDistMode={setDistMode} stride={stride} setStride={setStride} walkCount={walkCount} setWalkCount={setWalkCount} showEyeH />
-        <button style={PRI} onClick={() => setPg(2)}>次へ → 角度を測定する</button>
+        <HeightModeSwitch useStaff={useStaff} setUseStaff={setUseStaff} />
+        {useStaff
+          ? <StaffPanel staffLen={staffLen} setStaffLen={setStaffLen} />
+          : <DistPanel bodyH={bodyH} setBodyH={setBodyH} eyeH={eyeH} setEyeH={setEyeH} dist={dist} setDist={setDist} distMode={distMode} setDistMode={setDistMode} stride={stride} setStride={setStride} walkCount={walkCount} setWalkCount={setWalkCount} showEyeH />}
+        <button style={CALC_BTN(useStaff ? parseFloat(staffLen)>0 : true)} onClick={() => { if (useStaff && !(parseFloat(staffLen)>0)) return; setPg(2); }}>次へ → 角度を測定する</button>
         <button style={GHO} onClick={() => setPg(0)}>← 戻る</button>
       </div>}
       {pg===2&&<div>
@@ -848,9 +907,10 @@ function HeightApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
           top={top} bot={bot}
           onLockTop={v => { setTop(v); setTopPitch(nowPitch()); }} onLockBot={v => { setBot(v); setBotPitch(nowPitch()); }}
           topPitch={topPitch} botPitch={botPitch} livePitch={livePitch}
-          onRedo={() => { setTop(null); setBot(null); }} />
+          useStaff={useStaff} staff={staff} staffPitch={staffPitch} staffLen={staffLen} onLockStaff={v => { setStaff(v); setStaffPitch(nowPitch()); }}
+          onRedo={() => { setTop(null); setBot(null); setStaff(null); }} />
         <button onClick={doCalc} style={CALC_BTN(canCalc)}>
-          📐　樹高を計算する {!canCalc&&(top===null?"（梢をタップ）":bot===null?"（根元をタップ）":"（距離を入力）")}
+          📐　樹高を計算する {!canCalc&&(useStaff?"（3か所をタップ）":top===null?"（梢をタップ）":bot===null?"（根元をタップ）":"（距離を入力）")}
         </button>
         <button style={GHO} onClick={() => { setPg(1); stopCamera(); }}>← 距離の入力に戻る</button>
       </div>}
@@ -870,7 +930,7 @@ function HeightApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
           </div>
         </div>
         <div style={{ ...CARD, padding:"14px 16px" }}>
-          {[["水平距離",`${result.d} m`],["梢の仰角",`${result.topAngle>=0?"+":""}${result.topAngle}°`],["根元の俯角",`${result.botAngle}°`],["角度差",`${(result.topAngle - result.botAngle).toFixed(1)}°`],["目の高さ",`${result.e} m`]].map(([l,v],i,a)=>(
+          {[[result.staffLen ? "水平距離（スタッフから計算）" : "水平距離",`${result.d} m`],["梢の仰角",`${result.topAngle>=0?"+":""}${result.topAngle}°`],["根元の俯角",`${result.botAngle}°`],["角度差",`${(result.topAngle - result.botAngle).toFixed(1)}°`],(result.staffLen ? ["スタッフの長さ",`${result.staffLen} m`] : ["目の高さ",`${result.e} m`])].map(([l,v],i,a)=>(
             <div key={l} style={{ display:"flex", justifyContent:"space-between", paddingBottom:i<a.length-1?7:0, marginBottom:i<a.length-1?7:0, borderBottom:i<a.length-1?"1px solid rgba(126,203,161,0.1)":"none" }}>
               <span style={{ fontSize:11, color:"#5a9070" }}>{l}</span><span style={{ fontSize:13, color:"#1a3a2a" }}>{v}</span>
             </div>
@@ -1024,13 +1084,30 @@ function SpreadApp({ prof, trees, onSaveTree, onBack, pendingTreeId, pendingTree
 // ================================================================
 // HEIGHT TAP VIEW（樹高：画面タップ方式・縦）
 // ================================================================
-function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLockTop, onLockBot, onRedo, topPitch = 0, botPitch = 0, livePitch = null }) {
+function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLockTop, onLockBot, onRedo, topPitch = 0, botPitch = 0, livePitch = null, useStaff = false, staff = null, staffPitch = 0, onLockStaff = () => {}, staffLen = 5 }) {
   const containerRef = useRef(null);
   // 記録した梢・根元が、今のスマホの向きで画面のどこに見えるか（スマホを傾けると線も一緒に動く）
   const tanY = viewTanHalf(videoRef.current).y;
   const shown = (r, p) => r === null ? null : elevationToRatio(tapElevation(r, p, tanY), livePitch ?? 0, tanY);
-  const topShown = shown(top, topPitch), botShown = shown(bot, botPitch);
-  const draggingRef = useRef(null); // "top" | "bot" | null
+  const topShown = shown(top, topPitch), botShown = shown(bot, botPitch), staffShown = useStaff ? shown(staff, staffPitch) : null;
+  const draggingRef = useRef(null); // "top" | "bot" | "staff" | null
+  // 次にタップで記録する印（スタッフ方式は 根元→スタッフ→梢、通常は 梢→根元）
+  const lockNext = (ratio) => {
+    if (useStaff) {
+      if (bot === null) onLockBot(ratio);
+      else if (staff === null) onLockStaff(ratio);
+      else if (top === null) onLockTop(ratio);
+    } else {
+      if (top === null) onLockTop(ratio);
+      else if (bot === null) onLockBot(ratio);
+    }
+  };
+  const lockDrag = (ratio) => {
+    if (draggingRef.current === "top") onLockTop(ratio);
+    if (draggingRef.current === "bot") onLockBot(ratio);
+    if (draggingRef.current === "staff") onLockStaff(ratio);
+  };
+  const allDone = useStaff ? (top !== null && bot !== null && staff !== null) : (top !== null && bot !== null);
 
   const getY = (e) => {
     const rect = containerRef.current.getBoundingClientRect();
@@ -1048,15 +1125,14 @@ function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLoc
     const botPx = botShown !== null ? botShown * rect.height : null;
     if (topPx !== null && Math.abs(yPx - topPx) < SNAP) { draggingRef.current = "top"; return; }
     if (botPx !== null && Math.abs(yPx - botPx) < SNAP) { draggingRef.current = "bot"; return; }
+    if (staffShown !== null && Math.abs(yPx - staffShown * rect.height) < SNAP) { draggingRef.current = "staff"; return; }
     draggingRef.current = null;
   };
 
   const onTouchMove = (e) => {
     if (!draggingRef.current) return;
     e.preventDefault();
-    const ratio = getY(e);
-    if (draggingRef.current === "top") onLockTop(ratio);
-    if (draggingRef.current === "bot") onLockBot(ratio);
+    lockDrag(getY(e));
   };
 
   const onTouchEnd = (e) => {
@@ -1064,9 +1140,7 @@ function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLoc
     if (!cameraOn) return;
     const rect = containerRef.current.getBoundingClientRect();
     const clientY = e.changedTouches[0].clientY;
-    const ratio = Math.max(0, Math.min(1, +((clientY - rect.top) / rect.height).toFixed(3)));
-    if (top === null) onLockTop(ratio);
-    else if (bot === null) onLockBot(ratio);
+    lockNext(Math.max(0, Math.min(1, +((clientY - rect.top) / rect.height).toFixed(3))));
   };
 
   const onMouseDown = (e) => {
@@ -1078,15 +1152,12 @@ function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLoc
     const bPx = botShown !== null ? botShown * rect.height : null;
     if (tPx !== null && Math.abs(yPx - tPx) < SNAP) { draggingRef.current = "top"; return; }
     if (bPx !== null && Math.abs(yPx - bPx) < SNAP) { draggingRef.current = "bot"; return; }
-    const ratio = Math.max(0, Math.min(1, +((yPx) / rect.height).toFixed(3)));
-    if (top === null) onLockTop(ratio);
-    else if (bot === null) onLockBot(ratio);
+    if (staffShown !== null && Math.abs(yPx - staffShown * rect.height) < SNAP) { draggingRef.current = "staff"; return; }
+    lockNext(Math.max(0, Math.min(1, +((yPx) / rect.height).toFixed(3))));
   };
   const onMouseMove = (e) => {
     if (!draggingRef.current) return;
-    const ratio = getY(e);
-    if (draggingRef.current === "top") onLockTop(ratio);
-    if (draggingRef.current === "bot") onLockBot(ratio);
+    lockDrag(getY(e));
   };
   const onMouseUp = () => { draggingRef.current = null; };
 
@@ -1095,6 +1166,8 @@ function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLoc
   const inView = r => r !== null && r > -0.02 && r < 1.02;
   const topPx = inView(topShown) ? topShown * H : null;
   const botPx = inView(botShown) ? botShown * H : null;
+  const staffPx = inView(staffShown) ? staffShown * H : null;
+  const isDraggingStaff = draggingRef.current === "staff";
   const isDraggingTop = draggingRef.current === "top";
   const isDraggingBot = draggingRef.current === "bot";
 
@@ -1126,18 +1199,26 @@ function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLoc
             <div style={{ position:"absolute", left:"50%", top:"50%", transform:"translate(-50%,-50%)", width:28, height:28, borderRadius:"50%", background:BLUE, border:"3px solid #fff", boxShadow:"0 2px 8px rgba(0,0,0,0.4)" }} />
             <span style={{ position:"absolute", right:10, bottom:6, fontSize:11, color:BLUE, background:"rgba(0,0,0,0.75)", padding:"2px 8px", borderRadius:4, whiteSpace:"nowrap", fontWeight:"bold" }}>✅ 根元</span>
           </div>}
+          {/* スタッフの目盛り位置ライン（横・白） */}
+          {staffPx !== null && <div style={{ position:"absolute", top:staffPx, left:0, right:0, height:isDraggingStaff?5:3, background:"#ffffff", opacity:0.95, transform:"translateY(-50%)", pointerEvents:"none", boxShadow:"0 0 10px rgba(0,0,0,0.6)" }}>
+            <div style={{ position:"absolute", left:"50%", top:"50%", transform:"translate(-50%,-50%)", width:28, height:28, borderRadius:"50%", background:"#2d6a4f", border:"3px solid #fff", boxShadow:"0 2px 8px rgba(0,0,0,0.4)" }} />
+            <span style={{ position:"absolute", left:10, top:6, fontSize:11, color:"#fff", background:"rgba(0,0,0,0.75)", padding:"2px 8px", borderRadius:4, whiteSpace:"nowrap", fontWeight:"bold" }}>✅ スタッフ{staffLen}m</span>
+          </div>}
           {/* 2本ロック時：高さを示す帯 */}
           {topPx !== null && botPx !== null && <div style={{ position:"absolute", left:0, right:0, top:Math.min(topPx, botPx), height:Math.abs(botPx-topPx), background:"rgba(126,203,161,0.12)", pointerEvents:"none" }} />}
           {/* 指示テキスト */}
           <div style={{ position:"absolute", bottom:10, left:0, right:0, textAlign:"center", pointerEvents:"none" }}>
             <span style={{ fontSize:15, color:"#fff", background:"rgba(0,0,0,0.65)", padding:"8px 18px", borderRadius:20, fontFamily:"inherit", fontWeight:"bold" }}>
-              {top===null ? "⬆ スマホを上に向けて 梢（てっぺん）をタップ" : bot===null ? "⬇ スマホを下に向けて 根元をタップ" : "↕ ドラッグで微調整できます"}
+              {useStaff
+                ? (bot===null ? "① スタッフの根元（地面）をタップ" : staff===null ? `② スタッフの ${staffLen}m の位置をタップ` : top===null ? "⬆ ③ スマホを上に向けて 梢をタップ" : "↕ ドラッグで微調整できます")
+                : (top===null ? "⬆ スマホを上に向けて 梢（てっぺん）をタップ" : bot===null ? "⬇ スマホを下に向けて 根元をタップ" : "↕ ドラッグで微調整できます")}
             </span>
           </div>
           {/* ロック状態 */}
           <div style={{ position:"absolute", top:10, left:10, display:"flex", flexDirection:"column", gap:4 }}>
-            <div style={{ background:top!==null?`${GOLD}cc`:"rgba(0,0,0,0.55)", borderRadius:6, padding:"3px 8px", fontSize:11, color:top!==null?"#000":"#aaa" }}>{top!==null?"✅ 梢ロック済":"① 梢をタップ"}</div>
-            <div style={{ background:bot!==null?`${BLUE}cc`:"rgba(0,0,0,0.55)", borderRadius:6, padding:"3px 8px", fontSize:11, color:bot!==null?"#fff":"#aaa" }}>{bot!==null?"✅ 根元ロック済":"② 根元をタップ"}</div>
+            <div style={{ background:top!==null?`${GOLD}cc`:"rgba(0,0,0,0.55)", borderRadius:6, padding:"3px 8px", fontSize:11, color:top!==null?"#000":"#aaa" }}>{top!==null?"✅ 梢ロック済":useStaff?"③ 梢をタップ":"① 梢をタップ"}</div>
+            <div style={{ background:bot!==null?`${BLUE}cc`:"rgba(0,0,0,0.55)", borderRadius:6, padding:"3px 8px", fontSize:11, color:bot!==null?"#fff":"#aaa", order:2 }}>{bot!==null?"✅ 根元ロック済":useStaff?"① 根元をタップ":"② 根元をタップ"}</div>
+            {useStaff && <div style={{ background:staff!==null?"rgba(45,106,79,0.9)":"rgba(0,0,0,0.55)", borderRadius:6, padding:"3px 8px", fontSize:11, color:staff!==null?"#fff":"#aaa", order:1 }}>{staff!==null?`✅ スタッフ${staffLen}mロック済`:`② スタッフ${staffLen}mをタップ`}</div>}
           </div>
           {/* 今のスマホの傾き */}
           <div style={{ position:"absolute", top:10, right:10, background:"rgba(0,0,0,0.7)", borderRadius:8, padding:"6px 10px", pointerEvents:"none", textAlign:"center" }}>
@@ -1150,7 +1231,7 @@ function HeightTapView({ videoRef, cameraOn, startAll, sensorOn, top, bot, onLoc
       <div style={CARD}>
         {!sensorOn
           ? <button style={PRI} onClick={startAll}>📷　カメラを起動する</button>
-          : top !== null && <button onClick={onRedo} style={{ ...GHO, marginBottom:0 }}>🔄 やり直す</button>
+          : (top !== null || bot !== null) && <button onClick={onRedo} style={{ ...GHO, marginBottom:0 }}>🔄 やり直す</button>
         }
       </div>
     </div>
@@ -1721,9 +1802,12 @@ function WizardMeasHeight({ prof, trunkSteps, onMeasured, onSkip }) {
   const [eyeH, setEyeH] = useState(prof.eyeH||"1.5");
   const [showCam, setShowCam] = useState(false);
   const [topPitch, setTopPitch] = useState(0); const [botPitch, setBotPitch] = useState(0);
+  const [useStaff, setUseStaff] = useState(prof.heightMode === "staff");
+  const [staffLen, setStaffLen] = useState(prof.staffLen || "5");
+  const [staff, setStaff] = useState(null); const [staffPitch, setStaffPitch] = useState(0);
   const { livePitch, onOrient, nowPitch } = usePitch();
   const { sensorOn, cameraOn, videoRef, startAll, stopCamera, viewTan } = useCameraAndSensor(onOrient);
-  const canCalc = top!==null&&bot!==null&&!!dist&&!!eyeH;
+  const canCalc = top!==null&&bot!==null&&(useStaff ? staff!==null&&parseFloat(staffLen)>0 : !!dist&&!!eyeH);
 
   // 歩幅を取得
   const s = stride || (bodyH ? +(parseFloat(bodyH)*0.37/100).toFixed(3) : null);
@@ -1741,8 +1825,15 @@ function WizardMeasHeight({ prof, trunkSteps, onMeasured, onSkip }) {
 
   const doCalc = () => {
     if (!canCalc) return;
-    const d = parseFloat(dist);
     const v = viewTan();
+    if (useStaff) {
+      const r = staffHeight(parseFloat(staffLen), tapElevation(bot, botPitch, v.y), tapElevation(staff, staffPitch, v.y), tapElevation(top, topPitch, v.y));
+      if (!r) { alert("スタッフの位置がうまく読み取れませんでした。\n根元 → スタッフの目盛り → 梢 の順に、もう一度タップしてください。"); return; }
+      stopCamera();
+      onMeasured(Math.max(0.1, +r.h.toFixed(1))+"", r.d.toFixed(1)); // 計算した距離は枝張りの測定に引き継ぐ
+      return;
+    }
+    const d = parseFloat(dist);
     const hh = heightFromElev(d, tapElevation(top, topPitch, v.y), tapElevation(bot, botPitch, v.y));
     if (hh === null) { alert("梢の角度が急すぎます。もう少し木から離れて測ってください。"); return; }
     const h = +hh.toFixed(1);
@@ -1752,6 +1843,8 @@ function WizardMeasHeight({ prof, trunkSteps, onMeasured, onSkip }) {
 
   if (!showCam) return (
     <>
+      <HeightModeSwitch useStaff={useStaff} setUseStaff={setUseStaff} />
+      {useStaff ? <StaffPanel staffLen={staffLen} setStaffLen={setStaffLen} /> : <>
       {/* 身長・歩幅設定 */}
       <div style={CARD}>
         <p style={{ fontSize:15, color:"#1a4a2a", marginBottom:12, fontWeight:"bold" }}>身長 <span style={{ fontSize:12, color:"#5a8c6a", fontWeight:"normal" }}>自動保存</span></p>
@@ -1809,7 +1902,8 @@ function WizardMeasHeight({ prof, trunkSteps, onMeasured, onSkip }) {
         </div>
       </div>
 
-      <button style={PRI} onClick={() => setShowCam(true)} disabled={!dist}>次へ → カメラで測定する</button>
+      </>}
+      <button style={CALC_BTN(useStaff ? parseFloat(staffLen)>0 : !!dist)} onClick={() => setShowCam(true)} disabled={useStaff ? !(parseFloat(staffLen)>0) : !dist}>次へ → カメラで測定する</button>
       <button style={GHO} onClick={onSkip}>スキップ（樹高なしで次へ）</button>
     </>
   );
@@ -1819,9 +1913,10 @@ function WizardMeasHeight({ prof, trunkSteps, onMeasured, onSkip }) {
       <HeightTapView videoRef={videoRef} cameraOn={cameraOn} startAll={startAll} sensorOn={sensorOn}
         top={top} bot={bot} onLockTop={v => { setTop(v); setTopPitch(nowPitch()); }} onLockBot={v => { setBot(v); setBotPitch(nowPitch()); }}
         topPitch={topPitch} botPitch={botPitch} livePitch={livePitch}
-        onRedo={() => { setTop(null); setBot(null); }} />
+        useStaff={useStaff} staff={staff} staffPitch={staffPitch} staffLen={staffLen} onLockStaff={v => { setStaff(v); setStaffPitch(nowPitch()); }}
+        onRedo={() => { setTop(null); setBot(null); setStaff(null); }} />
       <button onClick={doCalc} style={CALC_BTN(canCalc)}>
-        📐　樹高を計算して次へ {!canCalc&&(top===null?"（梢をタップ）":bot===null?"（根元をタップ）":"")}
+        📐　樹高を計算して次へ {!canCalc&&(useStaff?"（3か所をタップ）":top===null?"（梢をタップ）":bot===null?"（根元をタップ）":"")}
       </button>
       <button style={GHO} onClick={() => { stopCamera(); setShowCam(false); }}>← 距離入力に戻る</button>
       <button style={GHO} onClick={() => { stopCamera(); onSkip(); }}>スキップ</button>
